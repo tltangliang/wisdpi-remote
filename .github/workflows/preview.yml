@@ -21,11 +21,12 @@ jobs:
       - run: node --test test.mjs
       - run: python -m pip install -r requirements.txt pyinstaller
       - run: python smoke.py
+      - run: python test_cloud.py
       - name: Build and verify macOS application
         if: runner.os == 'macOS'
         run: |
           python -m pip install pyobjc-framework-Cocoa
-          python -m PyInstaller --noconfirm --windowed --onedir --name WisdPiRemote --osx-bundle-identifier com.wisdpi.remote --collect-all pynput --collect-all aiortc --collect-all mss --add-data "public:public" mac_app.py
+          python -m PyInstaller --noconfirm --windowed --onedir --name WisdPiRemote --osx-bundle-identifier com.wisdpi.remote --collect-all pynput --collect-all aiortc --collect-all mss --add-data "public:public" --add-data "worker.mjs:." --add-data "wrangler.jsonc:." mac_app.py
           app=dist/WisdPiRemote.app
           codesign --verify --deep --strict --verbose=2 "$app"
           hdiutil create -fs HFS+ -volname WisdPiRemote -srcfolder "$app" -format UDZO -o dist/WisdPiRemote-arm64.dmg
@@ -35,13 +36,14 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/mounted"
           shasum -a 256 dist/*.dmg
       - if: runner.os != 'macOS'
-        run: python -m PyInstaller --noconfirm --onedir --name WisdPiRemote --collect-all pynput --collect-all aiortc --collect-all mss --add-data "public:public" host.py
+        run: python -m PyInstaller --noconfirm --onedir --name WisdPiRemote --collect-all pynput --collect-all aiortc --collect-all mss --add-data "public:public" --add-data "worker.mjs:." --add-data "wrangler.jsonc:." host.py
       - name: Verify packaged host in Chrome
         if: runner.os == 'Linux'
         timeout-minutes: 3
         run: |
           python -m pip install playwright
-          python browser_smoke.py
+          python browser_smoke.py --demo
+          xvfb-run -a python browser_smoke.py --lan --view-only
       - uses: actions/upload-artifact@v4
         with:
           name: WisdPiRemote-${{ matrix.os }}

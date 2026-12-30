@@ -92,7 +92,42 @@ class Inputs:
             self.held.discard(pair)
 
 
-async def local_server(room):
+def local_ip():
+    import socket
+    import ipaddress
+    addresses = []
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 9))  # route lookup only
+            addresses.append(sock.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        addresses.extend(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    for address in addresses:
+        ip = ipaddress.ip_address(address)
+        if ip.is_private and not ip.is_loopback and not ip.is_unspecified:
+            return address
+    return "127.0.0.1"
+
+
+class TestPattern(VideoStreamTrack):
+    async def recv(self):
+        import numpy as np
+        pts, base = await self.next_timestamp()
+        image = np.zeros((360,640,3),dtype=np.uint8)
+        for i,color in enumerate([(230,230,230),(240,200,50),(28,179,193),(50,131,235),(222,60,93)]):
+            image[:320,i*128:(i+1)*128] = color
+        x = int(pts/900)%600
+        image[330:350,x:x+40]=255
+        frame = VideoFrame.from_ndarray(image, format="rgb24")
+        frame.pts, frame.time_base = pts, base
+        return frame
+
+
+async def local_server(room, lan=False):
     peers = {}
     async def index(request):
         return web.FileResponse(ROOT/"public"/"index.html")
@@ -100,6 +135,8 @@ async def local_server(room):
         if request.query.get("room") != room:
             raise web.HTTPForbidden()
         role = request.query.get("role")
+        if role == "host" and request.remote != "127.0.0.1":
+            raise web.HTTPForbidden()
         if role not in ("host","view") or role in peers or (role=="view" and "host" not in peers):
             raise web.HTTPConflict()
         peers[role] = ws = web.WebSocketResponse(max_msg_size=65536)
@@ -120,7 +157,7 @@ async def local_server(room):
     app.router.add_get("/signal", socket)
     runner = web.AppRunner(app)
     await runner.setup()
-    await web.TCPSite(runner, "127.0.0.1", 8765).start()
+    await web.TCPSite(runner, "0.0.0.0" if lan else "127.0.0.1", 8765).start()
     return runner
 
 
@@ -150,7 +187,7 @@ async def run(args, ui=None):
         headers["Authorization"] = "Bearer " + (getattr(args, "secret", None) or os.getenv("WISDPI_SECRET") or getpass.getpass("Worker HOST_SECRET: "))
     else:
         origin = "http://127.0.0.1:8765"
-        runner = await local_server(room)
+        runner = await local_server(room, getattr(args,"lan",False))
     pc = controls = capture = None
     done = asyncio.Event()
     try:
@@ -159,6 +196,8 @@ async def run(args, ui=None):
             init = await ws.receive_json(timeout=20)
             ice = [RTCIceServer(**entry) for entry in init["ice"]]
             pc = RTCPeerConnection(RTCConfiguration(iceServers=ice))
+            if not args.server and getattr(args, "lan", False):
+                origin = "http://" + local_ip() + ":8765"
             if ui:
                 ui.put(("link", origin+"/#"+room))
             print("Open once in the controller browser (expires in 5 min):", origin+"/#"+room, flush=True)
@@ -167,6 +206,12 @@ async def run(args, ui=None):
                 raise ValueError("Invalid offer")
             import hashlib
             code = hashlib.sha256(offer["sdp"].encode()).hexdigest()[:10]
+            if not args.server and offer.get("lanCode"):
+                import re
+                cert = re.search(r"^a=fingerprint:sha-256 ([A-Fa-f0-9:]+)\r?$",offer["sdp"],re.M)
+                if not cert or len(cert[1])!=95:
+                    return
+                code = cert[1].replace(":","").lower()[:10]
             print("Only approve a browser you control.")
             if ui:
                 reply = asyncio.get_running_loop().create_future()
@@ -183,7 +228,7 @@ async def run(args, ui=None):
             if ws.closed:
                 return
             if args.demo:
-                track = VideoStreamTrack()
+                track = TestPattern()
             else:
                 if sys.platform.startswith("linux") and os.getenv("XDG_SESSION_TYPE")=="wayland":
                     raise RuntimeError("Ubuntu: use an Xorg session for this preview.")
@@ -219,7 +264,7 @@ async def run(args, ui=None):
             await pc.setRemoteDescription(RTCSessionDescription(sdp=offer["sdp"],type="offer"))
             pc.addTrack(track)
             await pc.setLocalDescription(await pc.createAnswer())
-            await ws.send_json({"type":"answer","sdp":pc.localDescription.sdp,"control":bool(controls)})
+            await ws.send_json({"type":"answer","sdp":pc.localDescription.sdp,"control":bool(controls),"demo":args.demo})
             if ui:
                 ui.put(("active", bool(controls)))
             print("Sharing active. Press Ctrl+C here to stop.", flush=True)
@@ -249,7 +294,19 @@ if __name__ == "__main__":
     parser.add_argument("--server", help="Your own https://...workers.dev origin")
     parser.add_argument("--view-only", action="store_true")
     parser.add_argument("--demo", action="store_true", help="Synthetic green video, no desktop access")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--lan", action="store_true", help="Listen on all IPv4 interfaces. Trusted LAN only.")
+    group.add_argument("--cloudflare",action="store_true",help="Log in and deploy a new personal Worker")
     args = parser.parse_args()
+    if args.server and (args.lan or args.cloudflare):
+        parser.error("Choose one connection mode.")
+    if args.cloudflare:
+        from cloud_setup import deploy
+        if input("Open Wrangler OAuth and create a new public Worker in your account? [y/N] ").lower() != "y":
+            sys.exit(0)
+        args.server, args.secret = deploy(ROOT, print)
+        print("Your Worker:", args.server)
+        print("Save this private HOST_SECRET for --server in a password manager:", args.secret)
     try:
         asyncio.run(run(args))
     except (KeyboardInterrupt, EOFError, asyncio.TimeoutError):

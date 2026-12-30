@@ -25,7 +25,7 @@ class Controller(NSObject):
         self.reply = None
         self.job = None
         self.window = A.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-            ((0, 0), (540, 412)), A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskClosable,
+            ((0, 0), (540, 508)), A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskClosable,
             A.NSBackingStoreBuffered, False)
         self.window.setTitle_("WisdPi Remote")
         self.window.setReleasedWhenClosed_(False)
@@ -43,11 +43,16 @@ class Controller(NSObject):
         def button(text, action, x, y, w):
             return add(A.NSButton.buttonWithTitle_target_action_(text, self, action), x,y,w,32)
 
+        self.lan = add(A.NSButton.checkboxWithTitle_target_action_("允许任意 IPv4 连接（仅限可信局域网）",self,"network:"),24,458,495)
+        self.login = button("Cloudflare 登录并部署", "cloud:",18,410,212)
+        self.copyKey = button("复制口令", "copySecret:",235,410,120)
+        self.copyKey.setEnabled_(False)
         label("共享模式", 366)
         self.mode = add(A.NSPopUpButton.alloc().initWithFrame_pullsDown_(
             ((0,0),(100,24)), False), 20,332,500,28)
         self.mode.addItemsWithTitles_(["演示 · 仅测试画面", "仅查看屏幕", "共享屏幕并允许键鼠控制"])
-        label("自己的 Cloudflare Worker（两项留空时仅本机测试）", 295)
+        self.mode.selectItemAtIndex_(1)
+        label("自己的 Cloudflare Worker（不使用云端时留空）", 295)
         self.server = add(A.NSTextField.new(),24,263,492)
         self.server.setPlaceholderString_("https://your-worker.workers.dev")
         self.secret = add(A.NSSecureTextField.new(),24,228,492)
@@ -71,12 +76,50 @@ class Controller(NSObject):
         self.stop_(None)
         A.NSApplication.sharedApplication().terminate_(None)
 
+    def network_(self, sender):
+        enabled = not self.lan.state()
+        for field in (self.server,self.secret,self.login):
+            field.setEnabled_(enabled)
+        self.status.setStringValue_("局域网 HTTP 信令没有加密，请勿映射公网端口。" if not enabled else "留空仅限本机；跨网请使用自己的 Worker。")
+
+    def copySecret_(self, sender):
+        board = A.NSPasteboard.generalPasteboard()
+        board.clearContents()
+        board.setString_forType_(self.secret.stringValue(),A.NSPasteboardTypeString)
+        self.status.setStringValue_("口令已复制，请存入密码管理器后清理剪贴板。")
+
+    def cloud_(self, sender):
+        if self.busy:
+            return
+        dialog = A.NSAlert.new()
+        dialog.setMessageText_("登录 Cloudflare 并创建新的 Worker？")
+        dialog.setInformativeText_("使用 npx 下载并运行官方 Wrangler 4，打开浏览器授权，创建公开网址和信令服务。可能产生账户费用。已有 Worker 请直接填写地址与口令。")
+        dialog.addButtonWithTitle_("继续")
+        dialog.addButtonWithTitle_("取消")
+        if dialog.runModal() != A.NSAlertFirstButtonReturn:
+            return
+        self.busy = True
+        for field in (self.startButton,self.login,self.lan,self.server,self.secret,self.copyKey,self.stopButton):
+            field.setEnabled_(False)
+        events = self.events
+        def work():
+            from cloud_setup import deploy
+            try:
+                events.put(("cloud",deploy(ROOT,lambda msg: events.put(("progress",msg)))))
+            except RuntimeError as exc:
+                events.put(("cloudError",str(exc)))
+            except Exception as exc:
+                events.put(("cloudError","部署未完成，请检查 Node.js 和网络。"+type(exc).__name__))
+        threading.Thread(target=work,daemon=True).start()
+
     def start_(self, sender):
         if self.busy:
             return
         mode = self.mode.indexOfSelectedItem()
         url = str(self.server.stringValue()).strip()
         key = str(self.secret.stringValue())
+        if self.lan.state():
+            url = key = ""
         if bool(url) != bool(key):
             return self.status.setStringValue_("请同时填写 Worker 地址和口令，或同时留空。")
         if mode and not allowed("CoreGraphics", "CGPreflightScreenCaptureAccess"):
@@ -85,13 +128,13 @@ class Controller(NSObject):
             return
         if mode == 2 and not allowed("ApplicationServices", "AXIsProcessTrusted"):
             return self.status.setStringValue_("请在系统设置 → 隐私与安全性 → 辅助功能中添加 WisdPiRemote，或切换到仅查看。")
-        args = SimpleNamespace(server=url,secret=key,demo=mode==0,view_only=mode!=2)
-        self.secret.setStringValue_("")
+        args = SimpleNamespace(lan=bool(self.lan.state()),server=url,secret=key,demo=mode==0,view_only=mode!=2)
+        self.copyKey.setEnabled_(False)
         self.status.setStringValue_("正在生成邀请…")
         self.busy = True
         self.failed = False
         self.cancelled = False
-        for field in (self.mode,self.startButton,self.server,self.secret):
+        for field in (self.mode,self.startButton,self.server,self.secret,self.lan,self.login):
             field.setEnabled_(False)
         events = self.events
 
@@ -135,7 +178,20 @@ class Controller(NSObject):
     def poll_(self, timer):
         while not self.events.empty():
             event, data = self.events.get()
-            if event == "job":
+            if event == "progress":
+                self.status.setStringValue_(data)
+            elif event in ("cloud","cloudError"):
+                self.busy = False
+                for field in (self.startButton,self.login,self.lan,self.server,self.secret,self.stopButton):
+                    field.setEnabled_(True)
+                if event == "cloud":
+                    self.server.setStringValue_(data[0])
+                    self.secret.setStringValue_(data[1])
+                    self.copyKey.setEnabled_(True)
+                    self.status.setStringValue_("部署完成。请保存地址和口令，退出后不保留。现在可以生成邀请。")
+                else:
+                    self.status.setStringValue_(data)
+            elif event == "job":
                 self.job = data
                 if self.cancelled:
                     self.stop_(None)
@@ -154,11 +210,13 @@ class Controller(NSObject):
             elif event == "done":
                 self.job = self.reply = None
                 self.busy = False
-                for field in (self.mode,self.startButton,self.server,self.secret):
+                for field in (self.mode,self.startButton,self.server,self.secret,self.lan,self.login):
                     field.setEnabled_(True)
                 self.ok.setEnabled_(False)
                 self.link.setStringValue_("")
                 self.code.setStringValue_("")
+                self.network_(None)
+                self.copyKey.setEnabled_(bool(self.secret.stringValue()))
                 if not self.failed:
                     self.status.setStringValue_("会话已结束。")
 
@@ -173,7 +231,7 @@ if __name__ == "__main__":
         import mss
         assert (ROOT / "public/index.html").is_file()
         assert CodecContext.create("libvpx", "w")
-        assert controller.mode.indexOfSelectedItem() == 0
+        assert controller.mode.indexOfSelectedItem() == 1
         sys.exit(0)
     controller.window.makeKeyAndOrderFront_(None)
     app.activateIgnoringOtherApps_(True)

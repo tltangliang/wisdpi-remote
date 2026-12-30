@@ -15,13 +15,13 @@ section{max-width:420px;text-align:center;padding:20px;z-index:1}h1{font-size:24
 <header><strong>WisdPi <b>Remote</b></strong><span id="status">等待邀请</span><button id="stop">断开连接</button><button id="full">全屏</button></header>
 <main><video autoplay muted playsinline tabindex="0"></video>
 <section><h1>连接自己的电脑</h1><p>请在被控电脑上启动 WisdPi Remote，使用它生成的临时链接打开此页。</p><div id="code"></div></section></main>
-<footer>点击画面后可输入 · 退出全屏按 Esc · 本机按 Ctrl+C 停止共享</footer>
+<footer>点击画面后可输入 · 退出全屏按 Esc · 被控端点停止或按 Ctrl+C 停止共享</footer>
 <script type="module">
 const $=s=>document.querySelector(s)
 const video=$('video'), panel=$('section'), status=$('#status')
 const room=location.hash.slice(1)
 history.replaceState(null,'',location.pathname)
-let pc,ws,dc,control=false,ended=false
+let pc,ws,dc,demo=false,control=false,ended=false
 function stop(reason='已断开'){
  if(ended)return
  ended=true
@@ -39,7 +39,7 @@ async function start(ice){
  dc.onclose=()=>stop()
  pc.addTransceiver('video',{direction:'recvonly'})
  pc.ontrack=e=>{video.srcObject=new MediaStream([e.track])}
- video.onplaying=()=>{if(!ended){panel.hidden=true;status.textContent=control?'已连接 · 可控制':'已连接 · 仅查看';video.focus()}}
+ video.onplaying=()=>{if(!ended){panel.hidden=true;status.textContent=demo?'演示色条 · 仅查看':control?'已连接 · 可控制':'已连接 · 仅查看';video.focus()}}
  pc.onconnectionstatechange=()=>{if(['failed','closed','disconnected'].includes(pc.connectionState))stop('连接中断')}
  await pc.setLocalDescription(await pc.createOffer())
  if(pc.iceGatheringState!=='complete')await new Promise((resolve,reject)=>{
@@ -47,12 +47,19 @@ async function start(ice){
    pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete'){clearTimeout(timer);resolve()}}
  })
  const sdp=pc.localDescription.sdp
- const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sdp))
- $('#code').textContent=Array.from(new Uint8Array(hash).slice(0,5),x=>x.toString(16).padStart(2,'0')).join('')
+ const lanCode=!crypto.subtle
+ if(lanCode){
+   const cert=sdp.match(/^a=fingerprint:sha-256 ([a-f0-9:]+)\r?$/im)
+   if(!cert)throw Error('Missing WebRTC fingerprint')
+   $('#code').textContent=cert[1].replaceAll(':','').slice(0,10).toLowerCase()
+ }else{
+   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sdp))
+   $('#code').textContent=Array.from(new Uint8Array(hash).slice(0,5),x=>x.toString(16).padStart(2,'0')).join('')
+ }
  $('h1').textContent='在被控电脑上确认'
- $('p').textContent='请将下方验证码输入被控电脑的终端。请勿向他人转发。'
+ $('p').textContent='请将下方验证码输入被控电脑的应用或终端。请勿向他人转发。'
  status.textContent='等待本机授权'
- ws.send(JSON.stringify({type:'offer',sdp}))
+ ws.send(JSON.stringify({type:'offer',sdp,lanCode}))
 }
 if(/^[A-Za-z0-9_-]{43}$/.test(room)){
  status.textContent='连接中'
@@ -62,7 +69,7 @@ if(/^[A-Za-z0-9_-]{43}$/.test(room)){
    try {
      const msg=JSON.parse(e.data)
      if(msg.type==='init')await start(msg.ice)
-     else if(msg.type==='answer'){control=msg.control;await pc.setRemoteDescription(msg)}
+     else if(msg.type==='answer'){demo=msg.demo;control=msg.control;await pc.setRemoteDescription(msg)}
    }catch{stop('连接失败')}
  }
 }
