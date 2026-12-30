@@ -36,7 +36,7 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/mounted"
           shasum -a 256 dist/*.dmg
       - if: runner.os != 'macOS'
-        run: python -m PyInstaller --noconfirm --onedir --name WisdPiRemote --collect-all pynput --collect-all aiortc --collect-all mss --add-data "public:public" --add-data "worker.mjs:." --add-data "wrangler.jsonc:." host.py
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -m PyInstaller --noconfirm --onedir --name WisdPiRemote --collect-all pynput --collect-all aiortc --collect-all mss --add-data "public:public" --add-data "worker.mjs:." --add-data "wrangler.jsonc:." host.py
       - name: Verify packaged host in Chrome
         if: runner.os == 'Linux'
         timeout-minutes: 3
@@ -46,6 +46,7 @@ jobs:
           python -m pip install playwright
           python browser_smoke.py --demo
           xvfb-run -a python browser_smoke.py --lan --view-only
+          xvfb-run -a python browser_smoke.py --lan
       - uses: actions/upload-artifact@v4
         with:
           name: WisdPiRemote-${{ matrix.os }}
