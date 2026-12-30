@@ -54,6 +54,7 @@ class Controller(NSObject):
         self.mode.selectItemAtIndex_(1)
         label("自己的 Cloudflare Worker（不使用云端时留空）", 295)
         self.server = add(A.NSTextField.new(),24,263,492)
+        self.server.setDelegate_(self)
         self.server.setPlaceholderString_("https://your-worker.workers.dev")
         self.secret = add(A.NSSecureTextField.new(),24,228,492)
         self.secret.setPlaceholderString_("HOST_SECRET")
@@ -75,6 +76,11 @@ class Controller(NSObject):
     def windowWillClose_(self, notification):
         self.stop_(None)
         A.NSApplication.sharedApplication().terminate_(None)
+
+    def controlTextDidChange_(self, notification):
+        if notification.object() == self.server:
+            self.secret.setStringValue_("")
+            self.copyKey.setEnabled_(False)
 
     def network_(self, sender):
         enabled = not self.lan.state()
@@ -229,7 +235,8 @@ if __name__ == "__main__":
     if "--self-test" in sys.argv:
         from av import CodecContext
         import mss
-        assert (ROOT / "public/index.html").is_file()
+        for resource in ("public/index.html","worker.mjs","wrangler.jsonc"):
+            assert (ROOT / resource).is_file()
         assert CodecContext.create("libvpx", "w")
         assert controller.mode.indexOfSelectedItem() == 1
         sys.exit(0)

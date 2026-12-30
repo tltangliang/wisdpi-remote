@@ -41,6 +41,8 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 3
         run: |
+          printf '{"HOST_SECRET":"dry-run-placeholder-not-a-real-secret"}' > "$RUNNER_TEMP/check.json"
+          npx --yes wrangler@4 deploy --dry-run --secrets-file "$RUNNER_TEMP/check.json"
           python -m pip install playwright
           python browser_smoke.py --demo
           xvfb-run -a python browser_smoke.py --lan --view-only

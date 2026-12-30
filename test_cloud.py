@@ -18,5 +18,5 @@ def fake(cmd, **opts):
     return subprocess.CompletedProcess(cmd,0,stdout=result)
 
 with patch("cloud_setup.shutil.which",return_value="npx"),patch("cloud_setup.subprocess.run",fake):
-    url,key = deploy(Path.cwd(),print)
+    url,key = deploy(Path.cwd(),lambda message: None)
     assert calls == ["login","deploy"] and url.endswith(".personal.workers.dev") and len(key)>=32

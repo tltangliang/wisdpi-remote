@@ -290,6 +290,8 @@ async def run(args, ui=None):
 
 
 if __name__ == "__main__":
+    if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
     parser.add_argument("--server", help="Your own https://...workers.dev origin")
     parser.add_argument("--view-only", action="store_true")
