@@ -1,0 +1,60 @@
+# WisdPi Remote
+
+个人远程桌面 · 0.1 开发预览
+
+在 Windows、macOS 或 Ubuntu 主机上运行前台程序，通过浏览器查看主显示器、使用键盘和鼠标。每次都需要有人在主机端输入浏览器验证码。控制端无需安装软件。云模式使用你自己的 Cloudflare 账户。
+
+## 运行预览
+
+从 [Actions](https://github.com/tltangliang/wisdpi-remote/actions/workflows/preview.yml) 选择通过的构建，在 Artifacts 下载对应平台压缩包，完整解压后从终端运行。Windows 使用 `./WisdPiRemote.exe`，macOS 和 Ubuntu 使用 `chmod +x WisdPiRemote && ./WisdPiRemote`。预览包未签名，若系统阻止启动请使用源码。macOS 构建目标为 Apple Silicon，Ubuntu 为 x86-64 X11，Windows 为 x64。
+
+使用源码时建议 Python 3.12，在项目目录运行以下命令。
+
+```sh
+python -m venv .venv
+# Windows PowerShell 使用 .venv\Scripts\Activate.ps1
+# macOS / Ubuntu 使用 source .venv/bin/activate
+python -m pip install -r requirements.txt
+python host.py --demo
+```
+
+1. 复制终端中的完整链接到本机 Chrome 或 Edge。默认服务仅监听 127.0.0.1:8765。
+2. 在终端输入浏览器显示的 10 位校验码。演示模式显示绿色测试画面，禁用远程输入。
+3. 断开后重新运行 `python host.py --view-only` 查看主屏幕，或 `python host.py` 允许键鼠控制。避免共享窗口显示自身造成递归。
+4. 邀请等待 5 分钟，本机确认限时 2 分钟，单次会话最多 1 小时。按 Ctrl+C 或浏览器断开结束，重连需重新邀请。
+
+## 从另一台电脑连接
+
+在自己的 Cloudflare 账户部署 Worker。需要 Node.js 22+ 及 npm。检查 Wrangler 选中的账户和资源名称，避免覆盖同名服务。
+
+```sh
+npx wrangler@4 login
+npx wrangler@4 whoami
+npx wrangler@4 deploy
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+npx wrangler@4 secret put HOST_SECRET
+```
+
+将新生成的随机口令保存到密码管理器，在 Wrangler 提示时输入。HOST_SECRET 未配置时主机注册会被拒绝。只将它输入受信任的自有 Worker 对应的主机程序，切勿发给控制端。
+
+```sh
+python host.py --server https://wisdpi-remote.YOUR-SUBDOMAIN.workers.dev --view-only
+```
+
+将地址换为部署输出，输入 HOST_SECRET，私下传送临时链接到自己的另一台设备。確認后若需要键鼠控制，重新启动并去掉 --view-only。只批准自己浏览器上的验证码。链接是临时凭证，不要发布截图或分享请求日志。
+
+Worker 提供网页和一次性信令房间，使用 SQLite Durable Objects。默认通过 STUN 尝试直连。若需要中继，在 Cloudflare Realtime 创建 TURN key，然后分别执行 `npx wrangler@4 secret put TURN_ID` 与 `npx wrangler@4 secret put TURN_SECRET`，填入该 key 的 ID 和 secret。中继有用量费用，检查账户账单。删除服务前先结束会话，再在该项目运行 wrangler delete，并在控制台单独撤销 TURN key。
+
+## 平台范围与限制
+
+- Windows 仅支持当前普通登录桌面，UAC 安全桌面和锁屏不在范围内。
+- macOS 需为实际运行程序授权屏幕录制及辅助功能，授权后重新启动。Intel Mac 未构建验证。
+- Ubuntu 需图形会话，选择 Ubuntu on Xorg。Wayland、无头主机暂不支持。
+- 目标上限 1080p / 15 fps，基础英文键盘与鼠标。暂无音频、文件传输、中文输入法同步、开机自启或无人值守。
+- 这是需信任自己 Worker 和页面代码的开发预览。没有独立设备身份认证或公网安全审计。请先用测试机，不要授权敏感桌面。
+
+## 验证与路线
+
+`node --test test.mjs` 检查信令规则和网页语法。`python smoke.py` 验证本机 WebRTC 视频、数据通道和断开。Linux CI 还使用 Chrome 测试打包程序的合成视频。测试不读取真实桌面。
+
+下一阶段先验证三平台真机输入、跨网直连和 TURN，再做 Cloudflare OAuth 自动部署、设备配对及撤销、Passkey 登录、Wayland Portal 和硬件加速。无人值守应独立启用，带有本机可见状态及立即停用入口。

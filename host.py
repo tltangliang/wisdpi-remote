@@ -7,6 +7,7 @@ import os
 import secrets
 import sys
 import time
+import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -123,6 +124,20 @@ async def local_server(room):
     return runner
 
 
+async def approve(prompt):
+    loop = asyncio.get_running_loop()
+    result = loop.create_future()
+    def read():
+        try:
+            value = input(prompt).strip()
+        except EOFError:
+            value = ""
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(lambda: None if result.done() else result.set_result(value))
+    threading.Thread(target=read, daemon=True).start()
+    return await asyncio.wait_for(result, 120)
+
+
 async def run(args):
     room = secrets.token_urlsafe(32)
     runner = None
@@ -151,7 +166,7 @@ async def run(args):
             import hashlib
             code = hashlib.sha256(offer["sdp"].encode()).hexdigest()[:10]
             print("Only approve a browser you control.")
-            if input("Allow "+("screen viewing" if args.view_only else "screen + keyboard/mouse control")+"? Type the matching browser code: ").strip()!=code:
+            if await approve("Allow "+("screen viewing" if args.view_only else "screen + keyboard/mouse control")+"? Type the matching browser code: ")!=code:
                 return
             if ws.closed:
                 return
