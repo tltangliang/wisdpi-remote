@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>WisdPi Remote</title>
+<style>
+*{box-sizing:border-box}body{background:#0c141c;color:#edf5ff;font:15px system-ui;margin:0}
+header,footer{display:flex;align-items:center;gap:16px;padding:16px 4vw;flex-wrap:wrap}
+strong{font-size:19px;letter-spacing:-.5px}b{color:#57dfbd}span{color:#a5b9ca}
+button{border:1px solid #385063;background:#182936;color:white;padding:10px 18px;border-radius:9px;cursor:pointer}
+button:disabled{opacity:.45}#stop{margin-left:auto}main{background:#060b10;display:grid;place-items:center;height:calc(100dvh - 156px);min-height:240px;position:relative;overflow:hidden}
+video{width:100%;height:100%;object-fit:contain;position:absolute;outline:none;touch-action:none}
+section{max-width:420px;text-align:center;padding:20px;z-index:1}h1{font-size:24px}p{color:#afc2ce;line-height:1.7}
+#code{font:600 30px monospace;letter-spacing:4px;color:#57dfbd}footer{font-size:13px;color:#a5b9ca}
+</style>
+<header><strong>WisdPi <b>Remote</b></strong><span id="status">等待邀请</span><button id="stop">断开连接</button><button id="full">全屏</button></header>
+<main><video autoplay muted playsinline tabindex="0"></video>
+<section><h1>连接自己的电脑</h1><p>请在被控电脑上启动 WisdPi Remote，使用它生成的临时链接打开此页。</p><div id="code"></div></section></main>
+<footer>点击画面后可输入 · 退出全屏按 Esc · 本机按 Ctrl+C 停止共享</footer>
+<script type="module">
+const $=s=>document.querySelector(s)
+const video=$('video'), panel=$('section'), status=$('#status')
+const room=location.hash.slice(1)
+history.replaceState(null,'',location.pathname)
+let pc,ws,dc,control=false,ended=false
+function stop(reason='已断开'){
+ if(ended)return
+ ended=true
+ ws?.close();pc?.close();video.srcObject=null
+ status.textContent=reason;panel.hidden=false
+ $('h1').textContent=reason;$('p').textContent='请在被控电脑上重新生成邀请链接。';$('#code').textContent=''
+ if(document.fullscreenElement)document.exitFullscreen()
+}
+$('#stop').onclick=()=>stop()
+$('#full').onclick=()=>video.requestFullscreen?.()
+addEventListener('pagehide',()=>stop())
+async function start(ice){
+ pc=new RTCPeerConnection({iceServers:ice})
+ dc=pc.createDataChannel('input')
+ dc.onclose=()=>stop()
+ pc.addTransceiver('video',{direction:'recvonly'})
+ pc.ontrack=e=>{video.srcObject=new MediaStream([e.track])}
+ video.onplaying=()=>{if(!ended){panel.hidden=true;status.textContent=control?'已连接 · 可控制':'已连接 · 仅查看';video.focus()}}
+ pc.onconnectionstatechange=()=>{if(['failed','closed','disconnected'].includes(pc.connectionState))stop('连接中断')}
+ await pc.setLocalDescription(await pc.createOffer())
+ if(pc.iceGatheringState!=='complete')await new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(Error('ICE timeout')),20000)
+   pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete'){clearTimeout(timer);resolve()}}
+ })
+ const sdp=pc.localDescription.sdp
+ const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sdp))
+ $('#code').textContent=Array.from(new Uint8Array(hash).slice(0,5),x=>x.toString(16).padStart(2,'0')).join('')
+ $('h1').textContent='在被控电脑上确认'
+ $('p').textContent='请将下方验证码输入被控电脑的终端。请勿向他人转发。'
+ status.textContent='等待本机授权'
+ ws.send(JSON.stringify({type:'offer',sdp}))
+}
+if(/^[A-Za-z0-9_-]{43}$/.test(room)){
+ status.textContent='连接中'
+ ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/signal?role=view&room='+room)
+ ws.onclose=()=>stop('会话已结束或链接无效')
+ ws.onmessage=async e=>{
+   try {
+     const msg=JSON.parse(e.data)
+     if(msg.type==='init')await start(msg.ice)
+     else if(msg.type==='answer'){control=msg.control;await pc.setRemoteDescription(msg)}
+   }catch{stop('连接失败')}
+ }
+}
+function send(data){
+ if(control && dc?.readyState==='open')dc.send(JSON.stringify(data))
+}
+function pos(e){
+ const r=video.getBoundingClientRect(),s=Math.min(r.width/video.videoWidth,r.height/video.videoHeight)
+ const x=(e.clientX-r.left-r.width/2)/(video.videoWidth*s)+.5
+ const y=(e.clientY-r.top-r.height/2)/(video.videoHeight*s)+.5
+ return x>=0&&x<=1&&y>=0&&y<=1?{x,y}:null
+}
+video.onpointermove=e=>{const p=pos(e);if(p&&dc?.bufferedAmount<16384)send({type:'move',...p})}
+video.onpointerdown=video.onpointerup=e=>{
+ const p=pos(e),down=e.type==='pointerdown'
+ if(!p){if(!down)send({type:'reset'});return}
+ if(down){video.focus();video.setPointerCapture(e.pointerId)}
+ send({type:'button',...p,button:e.button,down})
+}
+video.oncontextmenu=e=>e.preventDefault()
+video.onwheel=e=>{e.preventDefault();const p=pos(e);if(p)send({type:'wheel',...p,up:e.deltaY<0})}
+const keys={Escape:'esc',Control:'ctrl',ArrowLeft:'left',ArrowRight:'right',ArrowDown:'down',ArrowUp:'up',' ':'space'}
+const held=new Map()
+video.onkeydown=video.onkeyup=e=>{
+ if(!control||e.metaKey)return
+ e.preventDefault()
+ const down=e.type==='keydown'
+ const key=held.get(e.code)??keys[e.key]??(e.key.length===1?e.key:e.key.toLowerCase())
+ if(down)held.set(e.code,key);else held.delete(e.code)
+ send({type:'key',key,down})
+}
+video.onblur=video.onpointercancel=()=>{held.clear();send({type:'reset'})}
+</script></html>

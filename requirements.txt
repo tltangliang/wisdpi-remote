@@ -1,0 +1,5 @@
+aiohttp>=3.12,<4
+aiortc>=1.14,<2
+mss>=10,<11
+pynput>=1.8,<2
+numpy>=2,<3
