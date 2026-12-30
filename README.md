@@ -6,7 +6,15 @@
 
 ## 运行预览
 
-从 [Actions](https://github.com/tltangliang/wisdpi-remote/actions/workflows/preview.yml) 选择通过的构建，在 Artifacts 下载对应平台压缩包，完整解压后从终端运行。Windows 使用 `./WisdPiRemote.exe`，macOS 和 Ubuntu 使用 `chmod +x WisdPiRemote && ./WisdPiRemote`。预览包未签名，若系统阻止启动请使用源码。macOS 构建目标为 Apple Silicon，Ubuntu 为 x86-64 X11，Windows 为 x64。
+从 [Actions](https://github.com/tltangliang/wisdpi-remote/actions/workflows/preview.yml) 选择通过的构建，在 Artifacts 下载对应平台压缩包，完整解压后从终端运行。Windows 使用 `./WisdPiRemote.exe`，Ubuntu 使用 `chmod +x WisdPiRemote && ./WisdPiRemote`。macOS 请按下文使用 DMG。预览包未做正式发行签名，若系统阻止启动请使用源码。macOS 构建目标为 Apple Silicon，Ubuntu 为 x86-64 X11，Windows 为 x64。
+
+### macOS Apple Silicon
+
+解压 GitHub 下载包，打开 DMG，把 WisdPiRemote.app 拖入“应用程序”文件夹，推出磁盘映像后从“应用程序”打开。旧版散文件不要与新版混用。此预览仅使用本地临时签名，没有 Apple Developer ID 签名或公证。可在构建日志中核对 DMG 的 SHA-256。遇到恶意软件或损坏警告请停止，保留完整提示，不要关闭系统安全检查。
+
+先生成演示邀请，将链接复制到同一台电脑的浏览器，把网页显示的验证码输入 App 并确认。演示不需要录屏或辅助功能。仅查看需在系统设置 → 隐私与安全性 → 录屏与系统录音中授权；键鼠模式还需要辅助功能。改动后完全退出再打开。云模式在窗口中填写自己的 Worker HTTPS 地址及 HOST_SECRET。点击停止即可结束共享。
+
+以下命令为源码和命令行版本使用。
 
 使用源码时建议 Python 3.12，在项目目录运行以下命令。
 

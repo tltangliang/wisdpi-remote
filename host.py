@@ -138,7 +138,7 @@ async def approve(prompt):
     return await asyncio.wait_for(result, 120)
 
 
-async def run(args):
+async def run(args, ui=None):
     room = secrets.token_urlsafe(32)
     runner = None
     headers = {}
@@ -147,7 +147,7 @@ async def run(args):
         if u.scheme != "https" or not u.hostname or u.username or u.path not in ("","/") or u.query or u.fragment:
             raise ValueError("Use a trusted HTTPS Worker origin")
         origin = "https://" + u.netloc
-        headers["Authorization"] = "Bearer " + (os.getenv("WISDPI_SECRET") or getpass.getpass("Worker HOST_SECRET: "))
+        headers["Authorization"] = "Bearer " + (getattr(args, "secret", None) or os.getenv("WISDPI_SECRET") or getpass.getpass("Worker HOST_SECRET: "))
     else:
         origin = "http://127.0.0.1:8765"
         runner = await local_server(room)
@@ -159,6 +159,8 @@ async def run(args):
             init = await ws.receive_json(timeout=20)
             ice = [RTCIceServer(**entry) for entry in init["ice"]]
             pc = RTCPeerConnection(RTCConfiguration(iceServers=ice))
+            if ui:
+                ui.put(("link", origin+"/#"+room))
             print("Open once in the controller browser (expires in 5 min):", origin+"/#"+room, flush=True)
             offer = await ws.receive_json(timeout=300)
             if offer["type"] != "offer":
@@ -166,7 +168,17 @@ async def run(args):
             import hashlib
             code = hashlib.sha256(offer["sdp"].encode()).hexdigest()[:10]
             print("Only approve a browser you control.")
-            if await approve("Allow "+("screen viewing" if args.view_only else "screen + keyboard/mouse control")+"? Type the matching browser code: ")!=code:
+            if ui:
+                reply = asyncio.get_running_loop().create_future()
+                ui.put(("confirm", reply))
+                entered = await asyncio.wait_for(reply, 120)
+            else:
+                entered = await approve("Type the matching browser code to allow " +
+                    ("viewing" if args.view_only or args.demo else "keyboard/mouse control") + ": ")
+            if not secrets.compare_digest(entered.encode(), code.encode()):
+                if ui:
+                    ui.put(("error", "验证码不匹配，已拒绝连接。"))
+                return
                 return
             if ws.closed:
                 return
@@ -208,6 +220,8 @@ async def run(args):
             pc.addTrack(track)
             await pc.setLocalDescription(await pc.createAnswer())
             await ws.send_json({"type":"answer","sdp":pc.localDescription.sdp,"control":bool(controls)})
+            if ui:
+                ui.put(("active", bool(controls)))
             print("Sharing active. Press Ctrl+C here to stop.", flush=True)
             async def watch():
                 async for _ in ws:
